@@ -1,1 +1,194 @@
-hi-- i cant host this rn
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Chatify Mail</title>
+  <style>
+    body { font-family: -apple-system, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; background: #f5f5f5; }
+    .card { background: white; border-radius: 12px; padding: 24px; box-shadow: 0 2px 12px rgba(0,0,0,0.08); margin-bottom: 16px; }
+    input { width: 100%; padding: 10px 14px; margin: 6px 0 14px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; box-sizing: border-box; }
+    button { padding: 10px 20px; border: none; border-radius: 8px; background: #34a853; color: white; font-weight: 600; cursor: pointer; font-size: 14px; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    .email-item { padding: 12px 0; border-bottom: 1px solid #eee; }
+    .email-from { font-weight: 600; font-size: 13px; color: #333; }
+    .email-subject { color: #1a73e8; font-size: 14px; margin: 2px 0; }
+    .email-snippet { color: #888; font-size: 12px; }
+    #status { font-size: 13px; margin-top: 10px; color: #b00020; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h2>Chatify Mail</h2>
+
+  <!-- Registration/Login -->
+  <div id="auth-section" class="card">
+    <h3 id="auth-title">Log in</h3>
+    <input id="email" type="email" placeholder="Email" autocomplete="email">
+    <input id="password" type="password" placeholder="Password (at least 6 characters)" autocomplete="current-password">
+    <button id="auth-btn" onclick="handleAuth()">Log in</button>
+    <p style="font-size:13px;margin-top:12px;">
+      <a href="#" onclick="toggleAuthMode();return false;" id="auth-toggle">No account? Register</a>
+    </p>
+    <div id="status"></div>
+  </div>
+
+  <!-- After login -->
+  <div id="main-section" class="hidden">
+    <div class="card" style="display:flex;justify-content:space-between;align-items:center;">
+      <span id="user-display"></span>
+      <button onclick="logout()" style="background:#888;padding:6px 14px;font-size:12px;">Log out</button>
+    </div>
+
+    <div id="google-bind-card" class="card hidden">
+      <p>You haven't bound a Gmail account yet. Click the button below to authorize (only needed once).</p>
+      <button onclick="bindGoogle()" style="background:#4285f4;">Bind Gmail</button>
+    </div>
+
+    <div id="inbox-card" class="card hidden">
+      <h3>Inbox</h3>
+      <div id="inbox-list"></div>
+    </div>
+  </div>
+
+  <script>
+    const API = ''; // Same-origin if using Pages; if Worker on separate domain, fill in Worker URL
+    let mode = 'login'; // 'login' or 'register'
+
+    function toggleAuthMode() {
+      mode = mode === 'login' ? 'register' : 'login';
+      document.getElementById('auth-title').textContent = mode === 'login' ? 'Log in' : 'Register';
+      document.getElementById('auth-btn').textContent = mode === 'login' ? 'Log in' : 'Register';
+      document.getElementById('auth-toggle').textContent = mode === 'login' ? 'No account? Register' : 'Already have an account? Log in';
+    }
+
+    async function handleAuth() {
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+      const status = document.getElementById('status');
+      status.textContent = '';
+
+      if (!email || !password) { status.textContent = 'Please enter email and password'; return; }
+
+      document.getElementById('auth-btn').disabled = true;
+
+      try {
+        const res = await fetch(`${API}/api/${mode === 'login' ? 'login' : 'register'}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password })
+        });
+        const data = await res.json();
+
+        if (!res.ok) { status.textContent = data.error || 'Operation failed'; return; }
+
+        if (mode === 'register') {
+          status.textContent = 'Registration successful, please log in';
+          toggleAuthMode();
+          return;
+        }
+
+        // Login successful
+        localStorage.setItem('chatify_token', data.token);
+        localStorage.setItem('chatify_email', email);
+        showMain(data.hasGoogle);
+      } catch (e) {
+        status.textContent = 'Connection error: ' + e.message;
+      } finally {
+        document.getElementById('auth-btn').disabled = false;
+      }
+    }
+
+    function showMain(hasGoogle) {
+      document.getElementById('auth-section').classList.add('hidden');
+      document.getElementById('main-section').classList.remove('hidden');
+      document.getElementById('user-display').textContent = localStorage.getItem('chatify_email');
+
+      if (hasGoogle) {
+        document.getElementById('google-bind-card').classList.add('hidden');
+        loadInbox();
+      } else {
+        document.getElementById('google-bind-card').classList.remove('hidden');
+      }
+    }
+
+    async function bindGoogle() {
+      const token = localStorage.getItem('chatify_token');
+      const res = await fetch(`${API}/api/auth/google`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.authUrl) {
+        window.location.href = data.authUrl;
+      } else {
+        alert(data.error || 'Failed to get authorization link');
+      }
+    }
+
+    async function loadInbox() {
+      const token = localStorage.getItem('chatify_token');
+      const list = document.getElementById('inbox-list');
+      list.innerHTML = 'Loading...';
+      document.getElementById('inbox-card').classList.remove('hidden');
+
+      try {
+        const res = await fetch(`${API}/api/inbox`, {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          if (data.needAuth) {
+            document.getElementById('google-bind-card').classList.remove('hidden');
+            document.getElementById('inbox-card').classList.add('hidden');
+          }
+          list.innerHTML = data.error || 'Loading failed';
+          return;
+        }
+
+        if (!data.emails || data.emails.length === 0) {
+          list.innerHTML = '<p>Inbox is empty</p>';
+          return;
+        }
+
+        list.innerHTML = data.emails.map(e => `
+          <div class="email-item">
+            <div class="email-from">${esc(e.from)}</div>
+            <div class="email-subject">${esc(e.subject)}</div>
+            <div class="email-snippet">${esc(e.snippet)}</div>
+          </div>
+        `).join('');
+      } catch (e) {
+        list.innerHTML = 'Error: ' + e.message;
+      }
+    }
+
+    function esc(s) {
+      const d = document.createElement('div');
+      d.textContent = s;
+      return d.innerHTML;
+    }
+
+    function logout() {
+      localStorage.removeItem('chatify_token');
+      localStorage.removeItem('chatify_email');
+      location.reload();
+    }
+
+    // Auto login
+    (function() {
+      const token = localStorage.getItem('chatify_token');
+      const email = localStorage.getItem('chatify_email');
+      if (token && email) {
+        // Check if Gmail is bound (attempt to fetch inbox)
+        fetch(`${API}/api/inbox`, { headers: { 'Authorization': `Bearer ${token}` } })
+          .then(r => r.json())
+          .then(data => {
+            if (data.needAuth) showMain(false);
+            else showMain(true);
+          })
+          .catch(() => {});
+      }
+    })();
+  </script>
+</body>
+</html>
