@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html>
+<head>
+ <meta charset="utf-8">
+ <title>Chatify Mail — Inbox</title>
+ <style>
+   body { font-family: Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 16px; }
+   #login-section, #inbox-section { margin-top: 20px; }
+   #inbox-section { display: none; }
+   .email-item { border-bottom: 1px solid #eee; padding: 12px 0; }
+   .email-from { font-weight: bold; color: #333; }
+   .email-subject { color: #1a73e8; margin: 4px 0; }
+   .email-snippet { color: #666; font-size: 14px; }
+   button { padding: 8px 16px; cursor: pointer; }
+   #status { color: #b00020; margin-top: 12px; }
+ </style>
+ <script src="https://accounts.google.com/gsi/client" async defer></script>
+ <script src="https://apis.google.com/js/api.js"></script>
+</head>
+<body>
+ <h2>Chatify Mail — Inbox</h2>
+
+
+ <div id="login-section">
+   <p>Click the button below to sign in with your Google account.</p>
+   <button id="authorize_button" onclick="handleAuthClick()" disabled>Sign in with Google</button>
+ </div>
+
+
+ <div id="inbox-section">
+   <div style="display:flex; justify-content:space-between; align-items:center;">
+     <span id="user-email"></span>
+     <button onclick="handleSignoutClick()">Sign Out</button>
+   </div>
+   <div id="inbox-list"></div>
+ </div>
+
+
+ <div id="status"></div>
+
+
+<script>
+ // ✅ Safe to expose in frontend
+ const CLIENT_ID = '356546518814-k96jokc1hqrc9oid24hjmdrdu3hr9f9e.apps.googleusercontent.com';
+
+
+ // ⚠️ REPLACE with a NEW API key after you regenerate it in Cloud Console.
+ // Do NOT reuse the one you posted publicly.
+ const API_KEY = 'AIzaSyDnUEtDZPkWM-HqDPqxIfrpSExhOhYqq0c';
+
+
+ const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly';
+ const DISCOVERY_DOC = 'https://www.googleapis.com/discovery/v1/apis/gmail/v1/rest';
+
+
+ let tokenClient;
+ let gapiInited = false;
+ let gisInited = false;
+
+
+ const statusEl = document.getElementById('status');
+
+
+ function setStatus(msg) { statusEl.textContent = msg || ''; }
+
+
+ window.onload = function () {
+   if (!API_KEY || API_KEY === 'PASTE_YOUR_NEW_API_KEY_HERE') {
+     setStatus('⚠️ Set API_KEY in the script before using this page.');
+   }
+
+
+   gapi.load('client', async () => {
+     try {
+       await gapi.client.init({
+         apiKey: API_KEY,
+         discoveryDocs: [DISCOVERY_DOC],
+       });
+       gapiInited = true;
+       maybeEnableButtons();
+     } catch (e) {
+       console.error('gapi init failed', e);
+       setStatus('Google API init failed. Check API key + Gmail API enabled. ' + e.message);
+     }
+   });
+
+
+   tokenClient = google.accounts.oauth2.initTokenClient({
+     client_id: CLIENT_ID,
+     scope: SCOPES,
+     callback: async (tokenResponse) => {
+       if (tokenResponse.error) {
+         console.error(tokenResponse);
+         setStatus('Auth error: ' + tokenResponse.error);
+         return;
+       }
+       setStatus('');
+       gapi.client.setToken(tokenResponse);
+       document.getElementById('login-section').style.display = 'none';
+       document.getElementById('inbox-section').style.display = 'block';
+       await fetchProfile();
+       await fetchInbox();
+     },
+   });
+   gisInited = true;
+   maybeEnableButtons();
+ };
+
+
+ function maybeEnableButtons() {
+   if (gapiInited && gisInited) {
+     document.getElementById('authorize_button').disabled = false;
+   }
+ }
+
+
+ function handleAuthClick() {
+   setStatus('Opening Google sign-in…');
+   tokenClient.requestAccessToken({ prompt: 'consent' });
+ }
+
+
+ function handleSignoutClick() {
+   const token = gapi.client.getToken();
+   if (token) {
+     google.accounts.oauth2.revoke(token.access_token);
+     gapi.client.setToken(null);
+   }
+   document.getElementById('login-section').style.display = 'block';
+   document.getElementById('inbox-section').style.display = 'none';
+   document.getElementById('authorize_button').disabled = false;
+   document.getElementById('inbox-list').innerHTML = '';
+   document.getElementById('user-email').textContent = '';
+   setStatus('');
+ }
+
+
+ async function fetchProfile() {
+   try {
+     const res = await gapi.client.gmail.users.getProfile({ userId: 'me' });
+     document.getElementById('user-email').textContent = res.result.emailAddress;
+   } catch (e) {
+     console.error('Failed to fetch profile', e);
+     setStatus('Failed to load profile: ' + (e.result?.error?.message || e.message));
+   }
+ }
+
+
+ async function fetchInbox() {
+   const listEl = document.getElementById('inbox-list');
+   listEl.innerHTML = 'Loading…';
+   try {
+     const res = await gapi.client.gmail.users.messages.list({
+       userId: 'me',
+       maxResults: 10,
+       labelIds: ['INBOX'],
+     });
+     const messages = res.result.messages || [];
+     if (messages.length === 0) {
+       listEl.innerHTML = '<p>Inbox is empty.</p>';
+       return;
+     }
+     const details = await Promise.all(
+       messages.map(m => gapi.client.gmail.users.messages.get({
+         userId: 'me',
+         id: m.id,
+         format: 'metadata',
+         metadataHeaders: ['From', 'Subject'],
+       }))
+     );
+     listEl.innerHTML = details.map(d => {
+       const headers = d.result.payload.headers;
+       const from = headers.find(h => h.name === 'From')?.value || '(Unknown)';
+       const subject = headers.find(h => h.name === 'Subject')?.value || '(No Subject)';
+       const snippet = d.result.snippet || '';
+       return `<div class="email-item">
+         <div class="email-from">${escapeHtml(from)}</div>
+         <div class="email-subject">${escapeHtml(subject)}</div>
+         <div class="email-snippet">${escapeHtml(snippet)}</div>
+       </div>`;
+     }).join('');
+   } catch (e) {
+     console.error(e);
+     setStatus('Failed to load inbox: ' + (e.result?.error?.message || e.message));
+     listEl.innerHTML = '';
+   }
+ }
+
+
+ function escapeHtml(text) {
+   const div = document.createElement('div');
+   div.textContent = text;
+   return div.innerHTML;
+ }
+</script>
+</body>
+</html>
+
+
+
